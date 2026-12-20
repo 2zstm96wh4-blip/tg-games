@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Угадай число</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  :root{
+    --bg: var(--tg-theme-bg-color, #17212b);
+    --surface: var(--tg-theme-secondary-bg-color, #232e3c);
+    --text: var(--tg-theme-text-color, #ffffff);
+    --hint: var(--tg-theme-hint-color, #7d8b99);
+    --link: var(--tg-theme-button-color, #5288c1);
+    --btn: var(--tg-theme-button-color, #5288c1);
+    --btn-text: var(--tg-theme-button-text-color, #ffffff);
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent}
+  html,body{margin:0;padding:0;height:100%}
+  body{
+    background:var(--bg); color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    display:flex; flex-direction:column; min-height:100%;
+  }
+  header{padding:18px 16px 6px; text-align:center}
+  h1{margin:0; font-size:20px; font-weight:600}
+  .sub{margin:6px 0 0; font-size:13px; color:var(--hint)}
+  main{flex:1; padding:10px 16px 20px; display:flex; flex-direction:column; gap:14px}
+  .board{
+    background:var(--surface); border-radius:16px; padding:18px 16px; text-align:center;
+  }
+  .big{font-size:44px; font-weight:700; line-height:1.1; margin:0}
+  .label{margin:8px 0 0; font-size:13px; color:var(--hint)}
+  .range{margin:10px 0 0; font-size:13px; color:var(--hint)}
+  .bar{height:8px; border-radius:99px; background:rgba(128,128,128,.25); overflow:hidden; margin-top:12px}
+  .bar i{display:block; height:100%; width:0; background:var(--link); transition:width .25s ease}
+  form{display:flex; gap:8px}
+  input[type=number]{
+    flex:1; min-width:0; font-size:20px; text-align:center; padding:12px;
+    border-radius:12px; border:1px solid rgba(128,128,128,.35);
+    background:var(--bg); color:var(--text);
+  }
+  input[type=number]:focus{outline:2px solid var(--link); outline-offset:-1px}
+  button{
+    font-size:17px; font-weight:600; padding:13px 18px; border:none; border-radius:12px;
+    background:var(--btn); color:var(--btn-text);
+  }
+  button.ghost{background:transparent; color:var(--link); border:1px solid rgba(128,128,128,.35)}
+  button:active{transform:scale(.98)}
+  button[disabled]{opacity:.45}
+  .msg{margin:0; text-align:center; font-size:16px; min-height:22px}
+  .msg.win{font-size:19px; font-weight:700}
+  .history{display:flex; flex-wrap:wrap; gap:6px; justify-content:center}
+  .pill{
+    font-size:14px; padding:5px 10px; border-radius:99px; background:var(--surface);
+    color:var(--hint); min-width:34px; text-align:center;
+  }
+  .pill.up{color:#e17076; border:1px solid rgba(225,112,118,.4)}
+  .pill.down{color:#6ab3f3; border:1px solid rgba(106,179,243,.4)}
+  .pill.hit{color:#4fae4e; border:1px solid rgba(79,174,78,.5); font-weight:700}
+  .row{display:flex; gap:8px}
+  .row button{flex:1}
+  footer{padding:0 16px 18px}
+  .hint{font-size:12px; color:var(--hint); text-align:center; margin:0}
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">Угадай число</h1>
+  <p class="sub" id="sub">Компьютер загадал число от 1 до 100</p>
+</header>
+
+<main>
+  <div class="board">
+    <p class="big" id="stat">?</p>
+    <p class="label" id="stat-label">Введите число</p>
+    <p class="range" id="stat-range">Диапазон: 1 – 100</p>
+    <div class="bar"><i id="bar"></i></div>
+  </div>
+
+  <form id="form" autocomplete="off">
+    <input type="number" id="guess" inputmode="numeric" placeholder="число" min="1" max="100">
+    <button type="submit" id="send">Проверить</button>
+  </form>
+
+  <p class="msg" id="msg" role="status" aria-live="polite"></p>
+  <div class="history" id="history"></div>
+
+  <div class="row">
+    <button class="ghost" id="restart" type="button">Новая игра</button>
+    <button class="ghost" id="level" type="button">Сложнее</button>
+  </div>
+</main>
+
+<footer>
+  <p class="hint">Прогресс хранится, пока окно открыто.</p>
+</footer>
+
+<script>
+(function () {
+  var tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
+  if (tg) { tg.ready(); tg.expand(); if (tg.disableVerticalSwipes) tg.disableVerticalSwipes(); }
+
+  var LEVELS = [
+    { name: "от 1 до 100", min: 1, max: 100, tries: 7 },
+    { name: "от 1 до 500", min: 1, max: 500, tries: 9 },
+    { name: "от 1 до 1000", min: 1, max: 1000, tries: 10 }
+  ];
+
+  var level = 0;
+  var secret = 0;
+  var lo = 0, hi = 0, left = 0, done = false, tries = 0;
+  var guesses = [];
+
+  var el = {
+    stat: document.getElementById("stat"),
+    statLabel: document.getElementById("stat-label"),
+    statRange: document.getElementById("stat-range"),
+    bar: document.getElementById("bar"),
+    form: document.getElementById("form"),
+    guess: document.getElementById("guess"),
+    msg: document.getElementById("msg"),
+    history: document.getElementById("history"),
+    restart: document.getElementById("restart"),
+    level: document.getElementById("level"),
+    sub: document.getElementById("sub")
+  };
+
+  function buzz(pattern) {
+    if (tg && tg.HapticFeedback) tg.HapticFeedback.impactOccurred(pattern || "medium");
+    else if (navigator.vibrate) navigator.vibrate(30);
+  }
+
+  function newGame(next) {
+    if (typeof next === "number") level = next; else level = 0;
+    var cfg = LEVELS[level];
+    lo = cfg.min; hi = cfg.max;
+    secret = Math.floor(Math.random() * (hi - lo + 1)) + lo;
+    left = cfg.tries;
+    tries = 0;
+    guesses = [];
+    done = false;
+    el.sub.textContent = "Загадано " + cfg.name;
+    el.guess.min = lo; el.guess.max = hi;
+    el.guess.value = "";
+    el.guess.disabled = false;
+    el.msg.textContent = "";
+    el.msg.className = "msg";
+    el.level.textContent = level === 0 ? "Сложнее" : (level === 1 ? "Ещё сложнее" : "Проще");
+    el.stat.textContent = "?";
+    el.statLabel.textContent = "Введите число";
+    el.statRange.textContent = "Диапазон: " + lo + " – " + hi;
+    el.bar.style.width = "0%";
+    render();
+    el.guess.focus();
+  }
+
+  function render() {
+    var box = "";
+    for (var i = 0; i < guesses.length; i++) {
+      var g = guesses[i];
+      var cls = g.r === "hit" ? "pill hit" : (g.r === "up" ? "pill up" : "pill down");
+      var mark = g.r === "hit" ? "✓" : (g.r === "up" ? "↑" : "↓");
+      box += '<span class="' + cls + '">' + g.n + " " + mark + "</span>";
+    }
+    el.history.innerHTML = box;
+    el.statRange.textContent = "Диапазон: " + lo + " – " + hi;
+    el.bar.style.width = Math.round((guesses.length / LEVELS[level].tries) * 100) + "%";
+  }
+
+  function finish(text, win) {
+    done = true;
+    el.guess.disabled = true;
+    el.msg.textContent = text;
+    el.msg.className = win ? "msg win" : "msg";
+    if (win) {
+      el.stat.textContent = "🎉";
+      if (tg && tg.HapticFeedback) tg.HapticFeedback.notificationOccurred("success");
+      else if (navigator.vibrate) navigator.vibrate([40, 60, 40]);
+    } else {
+      el.stat.textContent = secret;
+      if (tg && tg.HapticFeedback) tg.HapticFeedback.notificationOccurred("error");
+    }
+    el.statLabel.textContent = win
+      ? ("Угадано за " + tries + (tries === 1 ? " попытку" : " попыток"))
+      : "Загаданное число";
+  }
+
+  el.form.addEventListener("submit", function (e) {
+    e.preventDefault();
+    if (done) return;
+    var v = parseInt(el.guess.value, 10);
+    if (!v || v < LEVELS[level].min || v > LEVELS[level].max) {
+      el.msg.textContent = "Введите число от " + LEVELS[level].min + " до " + LEVELS[level].max;
+      el.msg.className = "msg";
+      buzz("rigid");
+      return;
+    }
+    tries++;
+    left--;
+    el.guess.value = "";
+
+    if (v === secret) {
+      guesses.push({ n: v, r: "hit" });
+      el.stat.textContent = v;
+      render();
+      finish("Верно! Это " + secret, true);
+      return;
+    }
+
+    var result = v < secret ? "up" : "down";
+    guesses.push({ n: v, r: result });
+    if (result === "up") { if (v + 1 > lo) lo = v + 1; } else { if (v - 1 < hi) hi = v - 1; }
+    el.stat.textContent = v;
+    el.statLabel.textContent = result === "up" ? "Больше ↑" : "Меньше ↓";
+    el.msg.textContent = result === "up" ? "Загаданное число больше" : "Загаданное число меньше";
+    el.msg.className = "msg";
+    buzz(result === "up" ? "light" : "medium");
+    render();
+
+    if (left <= 0) finish("Попытки кончились. Было " + secret, false);
+  });
+
+  el.restart.addEventListener("click", function () { buzz("soft"); newGame(level); });
+  el.level.addEventListener("click", function () {
+    buzz("soft");
+    newGame((level + 1) % LEVELS.length);
+  });
+
+  newGame(0);
+})();
+</script>
+</body>
+</html>
