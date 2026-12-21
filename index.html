@@ -214,14 +214,26 @@ async function showTop(){
   let rows = readLocal();
   if (URL_DB){
     try {
-      const r = await fetch(`${URL_DB}/rest/v1/scores?select=uid,name,score&order=score.desc&limit=500`, {headers});
-      if (!r.ok) throw 0;
-      const seen = new Set();
-      rows = (await r.json()).filter(x => !seen.has(x.uid) && seen.add(x.uid)).slice(0,10);
+      const all = [];
+      for (let from = 0; ; from += 1000){
+        const r = await fetch(`${URL_DB}/rest/v1/scores?select=uid,name,score&order=id&limit=1000&offset=${from}`, {headers});
+        if (!r.ok) throw 0;
+        const part = await r.json();
+        all.push(...part);
+        if (part.length < 1000) break;
+      }
+      const sum = new Map();
+      for (const x of all){
+        const player = sum.get(x.uid) || {uid: x.uid, score: 0};
+        player.name = x.name;
+        player.score += x.score;
+        sum.set(x.uid, player);
+      }
+      rows = [...sum.values()].sort((a,b) => b.score - a.score).slice(0,10);
     } catch { $('note').textContent = 'Рейтинг не загрузился. Проверьте интернет.'; return; }
   }
   $('note').textContent = !rows.length ? 'Пока пусто. Угадайте число и займите первое место.'
-    : URL_DB ? 'Лучший результат каждого игрока' : 'Ваши лучшие игры на этом телефоне';
+    : URL_DB ? 'Сумма очков за все игры' : 'Ваши лучшие игры на этом телефоне';
   $('top').replaceChildren(...rows.map((x,i)=>{
     const li = document.createElement('li');
     if (x.uid === me.uid) li.className = 'me';
