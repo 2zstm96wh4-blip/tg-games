@@ -6,6 +6,7 @@
 <title>Угадай число</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <link href="https://fonts.googleapis.com/css2?family=Onest:wght@400;600&family=Unbounded:wght@600;800&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.58.0/dist/umd/supabase.js"></script>
 <style>
 :root{--bg:#191547;--card:#262163;--text:#fff;--mute:#b4afe0;--sun:#ffd23f;--hot:#ff6b5e;--cold:#62d5ff}
 *{box-sizing:border-box;margin:0}
@@ -44,7 +45,11 @@ li.me{color:var(--sun)}
   <input id="num" type="number" inputmode="numeric" placeholder="Ваше число" aria-label="Ваше число">
   <button class="main">Проверить</button>
 </form>
-<div class="row"><button id="again">Новая игра</button></div>
+<div class="row"><button id="again">Играть самому</button></div>
+
+<h2>Онлайн-дуэль</h2>
+<p id="duel" aria-live="polite">Кто первым угадает число, тот победил.</p>
+<div class="row"><button id="create">Создать</button><input id="code" inputmode="numeric" maxlength="4" placeholder="Код" aria-label="Код комнаты"><button id="join">Войти</button></div>
 
 <h2>Рейтинг</h2>
 <p id="note"></p>
@@ -58,10 +63,11 @@ li.me{color:var(--sun)}
       alter table scores enable row level security;
       create policy "read" on scores for select using (true);
       create policy "add" on scores for insert with check (true);
-   2) вставьте ниже Project URL и публичный anon key.
+      grant select, insert on scores to anon;
+   2) вставьте ниже Project URL и Publishable key.
    Пока поля пустые, рейтинг хранится только на этом телефоне. */
-const URL_DB = '';
-const KEY = '';
+const URL_DB = 'https://diewbtgsgoholljuxbfa.supabase.co';
+const KEY = 'sb_publishable_Tt54zyIF5QbUYgcCw1eF9A__NsQTLyg';
 
 const tg = window.Telegram?.WebApp;
 tg?.ready(); tg?.expand();
@@ -80,9 +86,9 @@ function draw(){
   $('zone').style.width = (hi-lo+1)/max*100 + '%';
 }
 
-function start(){
+function start(fixed){
   const {max} = LEVELS[level];
-  secret = 1 + Math.floor(Math.random()*max);
+  secret = fixed ?? 1 + Math.floor(Math.random()*max);
   lo = 1; hi = max; tries = 0; done = false;
   $('sub').textContent = `Загадано от 1 до ${max}. Меньше попыток, больше очков.`;
   $('big').textContent = '?'; $('big').style.color = '';
@@ -95,7 +101,7 @@ function start(){
 LEVELS.forEach((l,i)=>{
   const b = document.createElement('button');
   b.textContent = l.name;
-  b.onclick = () => { level = i; start(); };
+  b.onclick = () => { leave(); level = i; start(); };
   $('levels').append(b);
 });
 
@@ -114,8 +120,10 @@ $('form').onsubmit = e => {
     $('big').style.color = 'var(--sun)';
     $('hint').textContent = `Угадали! Попыток: ${tries}, очки: ${score}`;
     tg?.HapticFeedback?.notificationOccurred('success');
+    if (rival){ send('win'); say('Вы победили в дуэли!'); }
     save(score);
   } else {
+    if (rival) send('try', {tries});
     const up = n < secret;
     if (up) lo = Math.max(lo, n+1); else hi = Math.min(hi, n-1);
     $('big').style.color = up ? 'var(--cold)' : 'var(--hot)';
@@ -124,9 +132,69 @@ $('form').onsubmit = e => {
   }
   draw();
 };
-$('again').onclick = start;
+$('again').onclick = () => { leave(); start(); };
 
-const headers = { apikey: KEY, Authorization: 'Bearer ' + KEY, 'Content-Type': 'application/json' };
+/* ОНЛАЙН-ДУЭЛЬ */
+const db = URL_DB && window.supabase ? window.supabase.createClient(URL_DB, KEY) : null;
+const sid = Math.random().toString(36).slice(2);
+let channel = null, rival = null;
+const say = text => { $('duel').textContent = text; };
+const send = (event, payload = {}) => channel?.send({type:'broadcast', event, payload:{...payload, from: sid}});
+
+function leave(){
+  if (!channel) return;
+  send('bye');
+  db.removeChannel(channel);
+  channel = rival = null;
+  say('Вы вышли из дуэли.');
+}
+
+function connect(code, host){
+  if (!db){ say('Дуэль заработает после настройки базы.'); return; }
+  leave();
+  channel = db.channel('duel-' + code);
+  channel
+    .on('broadcast', {event:'join'}, ({payload:p}) => {
+      if (!host || rival) return;
+      rival = {id:p.from, name:p.name};
+      start();
+      send('start', {to:p.from, secret, level, name:me.name});
+      say(`Соперник: ${rival.name}. Начали!`);
+    })
+    .on('broadcast', {event:'start'}, ({payload:p}) => {
+      if (p.to !== sid) return;
+      rival = {id:p.from, name:p.name};
+      level = p.level;
+      start(p.secret);
+      say(`Соперник: ${rival.name}. Начали!`);
+    })
+    .on('broadcast', {event:'try'}, ({payload:p}) => {
+      if (p.from === rival?.id && !done) say(`${rival.name}: попыток ${p.tries}`);
+    })
+    .on('broadcast', {event:'win'}, ({payload:p}) => {
+      if (p.from !== rival?.id || done) return;
+      done = true;
+      $('hint').textContent = `Победил соперник. Число: ${secret}`;
+      say(`${rival.name} угадал первым. Для реванша создайте новую комнату.`);
+    })
+    .on('broadcast', {event:'bye'}, ({payload:p}) => {
+      if (p.from === rival?.id) say('Соперник вышел.');
+    })
+    .subscribe(status => {
+      if (status === 'SUBSCRIBED'){
+        if (host) say(`Код комнаты: ${code}. Отправьте его другу и ждите.`);
+        else { say('Ждём ответа комнаты. Проверьте код, если игра не начинается.'); send('join', {name:me.name}); }
+      } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') say('Нет связи. Проверьте интернет.');
+    });
+}
+
+$('create').onclick = () => connect(String(1000 + Math.floor(Math.random()*9000)), true);
+$('join').onclick = () => {
+  const code = $('code').value.trim();
+  if (/^\d{4}$/.test(code)) connect(code, false); else say('Введите 4 цифры кода.');
+};
+
+const headers = { apikey: KEY, 'Content-Type': 'application/json' };
 const readLocal = () => { try { return JSON.parse(localStorage.getItem('scores')) || []; } catch { return []; } };
 
 async function save(score){
