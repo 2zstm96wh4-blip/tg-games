@@ -231,6 +231,24 @@ ol{list-style:none;padding:0}
 #mf-acts{justify-content:center}
 #mf-acts button{flex:none;padding:12px 18px}
 #mf-acts button.pick{background:var(--sun);color:var(--bg)}
+.chat{margin-top:16px;background:var(--card);border-radius:18px;padding:10px}
+.ctabs{display:flex;gap:6px}
+.ctabs button,.ctabs span{flex:1;padding:9px;font-size:14px;background:none;text-align:center;border-radius:12px}
+.ctabs span{font-weight:600;color:var(--mute);text-align:left;padding-left:6px}
+.ctabs button.on{background:var(--card2)}
+.ctabs button.maf.on{background:#5a1a26;color:#ffb3bd}
+.ctabs i{font-style:normal;display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 5px;margin-left:6px;border-radius:9px;background:var(--hot);color:#fff;font-size:11px}
+.clog{height:220px;overflow-y:auto;margin-top:8px;padding:4px 2px;display:flex;flex-direction:column;gap:6px;overscroll-behavior:contain}
+.cm{align-self:flex-start;max-width:85%;background:var(--card2);border-radius:14px 14px 14px 4px;padding:7px 11px;font-size:15px;line-height:1.3;overflow-wrap:anywhere}
+.cm b{display:block;font-size:12px;margin-bottom:1px}
+.cm.mine{align-self:flex-end;background:#3d3596;border-radius:14px 14px 4px 14px}
+.cm.mine b{color:var(--sun)}
+.cm.maf{background:#4a1622}
+.cm.maf.mine{background:#6a1e2e}
+.clog .empty{margin:auto;text-align:center;font-size:14px;padding:0 16px}
+.chat form{margin-top:8px}
+.chat input{padding:12px 14px}
+.chat form button{flex:none;width:52px;padding:0;font-size:20px}
 </style>
 </head>
 <body>
@@ -355,6 +373,11 @@ ol{list-style:none;padding:0}
     <p id="mf-task" class="mtask" aria-live="polite"></p>
     <div id="mf-table" class="mtable"></div>
     <div id="mf-acts" class="row"></div>
+    <div class="chat">
+      <div class="ctabs" id="mf-ctabs"></div>
+      <div class="clog" id="mf-clog" aria-live="polite"></div>
+      <form class="row" id="mf-cform"><input id="mf-cin" maxlength="200" autocomplete="off" enterkeyhint="send" placeholder="Сообщение" aria-label="Сообщение в чат"><button class="main" aria-label="Отправить">➤</button></form>
+    </div>
     <h2>Ход игры</h2>
     <ol id="mf-log" class="log"></ol>
     <div class="foot"></div>
@@ -452,6 +475,7 @@ const Snd = (() => {
     day:     () => [523,659,784,1047].forEach((f,i) => tone(f, .45, {type:'triangle', vol:.1, at:i*.1})),
     kill:    () => { tone(95, .6, {vol:.45, slide:38}); noise(.35, {vol:.3, f:380, pow:2}); },
     vote:    () => tone(520, .08, {type:'triangle', vol:.1}),
+    msg:     () => { tone(1046, .06, {type:'sine', vol:.09}); tone(1568, .09, {type:'sine', vol:.07, at:.05}); },
   };
   const btn = $('snd');
   const paint = () => { btn.textContent = on ? '🔊' : '🔇'; btn.setAttribute('aria-label', on ? 'Выключить звук' : 'Включить звук'); };
@@ -1071,7 +1095,7 @@ function hostAgain(){
   hostSend();
 }
 function doAct(from, a){
-  if (!R?.host || R.phase !== 'play' || !R.state || R.state.over || !a || typeof a !== 'object' || !member(from)) return;
+  if (!R?.host || R.phase !== 'play' || !R.state || !a || typeof a !== 'object' || (R.state.over && a.t !== 'say') || !member(from)) return;
   R.state.fx = [];
   if (R.G.act(R.state, from, a) === false) return;
   hostApply();
@@ -1532,7 +1556,7 @@ function netGame(key, G){
 {
   const ROLE = {maf:'Мафия', doc:'Доктор', com:'Комиссар', civ:'Мирный житель'};
   const ROLE_TXT = {
-    maf:'Ночью вместе с другой мафией выбирайте, кого убрать. Днём не выдавайте себя.',
+    maf:'Ночью вместе с другой мафией выбирайте, кого убрать. Договаривайтесь во вкладке чата «Мафия», её видите только вы. Днём не выдавайте себя.',
     doc:'Ночью выбирайте, кого спасти от мафии. Можно себя.',
     com:'Ночью проверяйте одного игрока: мафия он или нет.',
     civ:'Днём вычисляйте мафию и голосуйте против неё. Ночью отмечайте, кого подозреваете: так никто не отличит вас от игроков с ролью.',
@@ -1561,6 +1585,27 @@ function netGame(key, G){
     return box;
   }
   let show = false, shownId = null;
+  let chatTab = 'all', chatGame = null, chatLast = 0, seen = {all:0, maf:0}, lastSend = 0;
+  function say(s, from, text, ch){
+    text = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+    if (!text || !s.order.includes(from)) return false;
+    if (ch !== 'maf') ch = 'all';
+    if (ch === 'maf' && s.roles[from] !== 'maf') return false;      // чат мафии только для мафии
+    if (!s.alive[from] && !s.over) return false;                    // убитые молчат до конца игры
+    const now = Date.now(); s.lastSay = s.lastSay || {};
+    if (now - (s.lastSay[from] || 0) < 600) return false;          // защита от спама
+    s.lastSay[from] = now;
+    s.chatN = (s.chatN || 0) + 1;
+    (s.chat = s.chat || []).push({i:s.chatN, f:from, x:text, c:ch});
+    if (s.chat.length > 120) s.chat.splice(0, s.chat.length - 120);
+  }
+  const LINES = {
+    vote:  [n => `Я думаю, это ${n}.`, n => `${n} ведёт себя подозрительно.`, n => `Голосую против ${n}.`, n => `Мне не нравится ${n}.`, n => `${n}, оправдывайся!`],
+    skip:  ['Пока не уверен, пропущу.', 'Мало информации, никого не трогаю.'],
+    com:   [n => `Я комиссар. ${n} — мафия!`, n => `Проверил ${n}: это мафия.`],
+    kill:  [n => `Предлагаю ${n}.`, n => `Давайте уберём ${n}.`, n => `${n} опасен, давайте его.`],
+    agree: [n => `Согласен, ${n}.`, n => `Ок, ${n}.`],
+  };
   const aliveIds = s => s.order.filter(id => s.alive[id]);
   const needed = s => aliveIds(s);   // ночью ходят все, даже мирные: так по отметке «сходил» роль не угадать
   const log = (s, t) => s.log.push(t);
@@ -1609,6 +1654,38 @@ function netGame(key, G){
     }
   }
 
+  function renderChat(s){
+    const role = s.roles[sid], isMaf = role === 'maf', nm = id => s.names[id] ?? '—';
+    if (chatGame !== s.id){ chatGame = s.id; chatTab = 'all'; chatLast = 0; seen = {all:0, maf:0}; }
+    if (!isMaf) chatTab = 'all';
+    const msgs = (s.chat || []).filter(m => m.c === 'all' || isMaf);
+    const lastI = msgs.length ? msgs[msgs.length - 1].i : 0;
+    if (lastI > chatLast && msgs.some(m => m.i > chatLast && m.f !== sid)) Snd.play('msg');
+    chatLast = lastI;
+    const shown = msgs.filter(m => m.c === chatTab);
+    if (shown.length) seen[chatTab] = shown[shown.length - 1].i;
+    const unread = c => msgs.filter(m => m.c === c && m.i > seen[c] && m.f !== sid).length;
+    const tab = (c, title) => { const u = c === chatTab ? 0 : unread(c);
+      return el('button', {class:(c === 'maf' ? 'maf' : '') + (c === chatTab ? ' on' : ''), onclick:() => { Snd.play('tap'); chatTab = c; renderChat(R.view.state); }}, title, u ? el('i', {}, u) : null); };
+    $('mf-ctabs').replaceChildren(...(isMaf ? [tab('all', 'Общий чат'), tab('maf', '🔪 Мафия')] : [el('span', {}, 'Общий чат')]));
+    const log = $('mf-clog'), atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+    log.replaceChildren(...(shown.length ? shown.map(m => el('div', {class:'cm' + (m.f === sid ? ' mine' : '') + (m.c === 'maf' ? ' maf' : '')},
+        el('b', {style: m.f === sid ? null : `color:hsl(${hashStr(m.f) % 360},75%,74%)`}, m.f === sid ? 'Вы' : nm(m.f)), el('span', {}, m.x)))
+      : [el('p', {class:'empty'}, chatTab === 'maf' ? 'Этот чат видит только мафия. Договоритесь, кого убрать.' : 'Здесь все игроки могут обсуждать игру.')]));
+    if (atBottom || shown[shown.length - 1]?.f === sid) log.scrollTop = log.scrollHeight;
+    const canWrite = !!role && (s.over || !!s.alive[sid]);
+    $('mf-cin').disabled = !canWrite; $('mf-cform').querySelector('button').disabled = !canWrite;
+    $('mf-cin').placeholder = !role ? 'Наблюдатели не пишут в чат' : !canWrite ? 'Убитые не пишут до конца игры' : chatTab === 'maf' ? 'Сообщение для мафии' : 'Сообщение для всех';
+  }
+  $('mf-cform').onsubmit = e => {
+    e.preventDefault();
+    const inp = $('mf-cin'), text = inp.value.trim();
+    if (!text || !R?.view?.state || Date.now() - lastSend < 700) return;
+    lastSend = Date.now();
+    sendAct({t:'say', text, ch:chatTab});
+    inp.value = '';
+  };
+
   netGame('mafia', {
     min:4, max:12, defMax:8, points:100, overDelay:900, quietTurn:true, parallelBots:true,
     about:'Роли: мафия, комиссар, доктор и мирные жители. Ночью мафия выбирает жертву, днём город голосует. Роли убитых не раскрываются до конца игры. Победившая команда получает по 100 очков. В онлайне на ночь 45 секунд, на день 90. Если людей мало, остальных заменят боты.',
@@ -1625,8 +1702,10 @@ function netGame(key, G){
     turnKey: s => s.phase + s.round,
     limit: s => s.phase === 'night' ? 45000 : 90000,
     botDelay: s => s.phase === 'night' ? 10000 + rnd(9000) : 3000 + rnd(7000),   // ночью боты «думают» 10–19 секунд
-    act(s, from, {t, target}){
-      const r = s.roles[from];
+    act(s, from, a){
+      if (a.t === 'say') return say(s, from, a.text, a.ch);
+      if (s.over) return false;
+      const {t, target} = a, r = s.roles[from];
       if (!s.alive[from]) return false;
       if (s.phase === 'night'){
         if (t === 'kill' && r === 'maf' && s.alive[target] && s.roles[target] !== 'maf') s.kill[from] = target;
@@ -1640,9 +1719,21 @@ function netGame(key, G){
         s.fx.push('vote');
       }
       if (!s.acted.includes(from)) s.acted.push(from);
+      if (a.say) say(s, from, a.say, a.ch);       // боты иногда комментируют свой ход
       if (needed(s).every(id => s.acted.includes(id))) resolve(s);
     },
     bot(s, id){
+      const a = this.botMove(s, id), nm = x => s.names[x];
+      if (!a || Math.random() > .55) return a;
+      if (a.t === 'kill'){ const agree = Object.values(s.kill).includes(a.target); return {...a, say: pick(agree ? LINES.agree : LINES.kill)(nm(a.target)), ch:'maf'}; }
+      if (a.t === 'vote'){
+        if (a.target === 'skip') return {...a, say: pick(LINES.skip), ch:'all'};
+        const isCom = s.roles[id] === 'com' && s.known[id]?.[a.target] === true;
+        return {...a, say: pick(isCom ? LINES.com : LINES.vote)(nm(a.target)), ch:'all'};
+      }
+      return a;
+    },
+    botMove(s, id){
       const r = s.roles[id], alive = aliveIds(s), others = alive.filter(x => x !== id), known = s.known[id] || {};
       if (s.phase === 'night'){
         if (r === 'maf'){ const ch = Object.values(s.kill).find(x => s.alive[x]); return {t:'kill', target: ch || pick(alive.filter(x => s.roles[x] !== 'maf'))}; }
@@ -1735,6 +1826,7 @@ function netGame(key, G){
       $('mf-acts').replaceChildren(...(kind === 'vote' && meAlive ? [el('button', {class: choice === 'skip' ? 'pick' : null, onclick:() => { Snd.play('vote'); sendAct({t:'vote', target:'skip'}); }},
         'Никого не казнить' + (votesFor.skip ? ` · ${votesFor.skip}` : ''))] : []));
       $('mf-log').replaceChildren(...[...s.log].reverse().map(t => el('li', {}, t)));
+      renderChat(s);
     },
   });
 }
