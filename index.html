@@ -231,11 +231,26 @@ ol{list-style:none;padding:0}
 #mf-acts{justify-content:center}
 #mf-acts button{flex:none;padding:12px 18px}
 #mf-acts button.pick{background:var(--sun);color:var(--bg)}
+.votes{margin-top:14px;background:var(--card);border-radius:18px;padding:12px 14px 14px}
+.votes>b{font:600 15px Unbounded,system-ui,sans-serif}
+.votes>p{margin-top:6px;font-size:14px}
+.vrow{position:relative;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 12px;border-radius:12px;overflow:hidden;margin-top:8px;background:var(--card2)}
+.vrow i{position:absolute;inset:0 auto 0 0;background:rgba(255,210,63,.2);border-radius:12px;transition:width .4s ease}
+.vrow.lead i{background:rgba(255,107,94,.38)}
+.vrow div,.vrow b{position:relative;min-width:0}
+.vrow small{display:block;color:var(--mute);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.vrow b{flex:none;font-size:14px}
+.roles{margin-top:6px}
+.rrow{display:flex;align-items:center;justify-content:space-between;gap:12px;background:var(--card);border-radius:14px;padding:10px 10px 10px 14px;margin-top:8px}
+.rrow small{display:block;color:var(--mute);font-size:13px}
+.step{display:flex;align-items:center;gap:6px;flex:none}
+.step button{width:44px;height:44px;padding:0;border-radius:12px;background:var(--card2);font-size:20px}
+.step span,.rval{min-width:42px;text-align:center;font-weight:700}
 .chat{margin-top:16px;background:var(--card);border-radius:18px;padding:10px}
 .ctabs{display:flex;gap:6px}
 .ctabs button,.ctabs span{flex:1;padding:9px;font-size:14px;background:none;text-align:center;border-radius:12px}
 .ctabs span{font-weight:600;color:var(--mute);text-align:left;padding-left:6px}
-.ctabs button.on{background:var(--card2)}
+.ctabs button.on{background:var(--card2);color:var(--text)}
 .ctabs button.maf.on{background:#5a1a26;color:#ffb3bd}
 .ctabs i{font-style:normal;display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 5px;margin-left:6px;border-radius:9px;background:var(--hot);color:#fff;font-size:11px}
 .clog{height:220px;overflow-y:auto;margin-top:8px;padding:4px 2px;display:flex;flex-direction:column;gap:6px;overscroll-behavior:contain}
@@ -373,6 +388,7 @@ ol{list-style:none;padding:0}
     <p id="mf-task" class="mtask" aria-live="polite"></p>
     <div id="mf-table" class="mtable"></div>
     <div id="mf-acts" class="row"></div>
+    <div id="mf-votes" class="votes" aria-live="polite"></div>
     <div class="chat">
       <div class="ctabs" id="mf-ctabs"></div>
       <div class="clog" id="mf-clog" aria-live="polite"></div>
@@ -476,7 +492,11 @@ const Snd = (() => {
     kill:    () => { tone(95, .6, {vol:.45, slide:38}); noise(.35, {vol:.3, f:380, pow:2}); },
     vote:    () => tone(520, .08, {type:'triangle', vol:.1}),
     msg:     () => { tone(1046, .06, {type:'sine', vol:.09}); tone(1568, .09, {type:'sine', vol:.07, at:.05}); },
+    role:    () => { [220,277,330,415].forEach((f,i) => tone(f, 1.5, {type:'triangle', vol:.07, at:i*.13})); noise(1.3, {vol:.06, f:500, pow:1}); },
+    saved:   () => [784,988,1175,1568].forEach((f,i) => tone(f, .6, {type:'sine', vol:.09, at:i*.08})),
+    exec:    () => { for (const at of [0, .3]){ noise(.14, {vol:1, f:300, pow:6, at}); tone(150, .14, {vol:.5, slide:80, at}); } },
   };
+
   const btn = $('snd');
   const paint = () => { btn.textContent = on ? '🔊' : '🔇'; btn.setAttribute('aria-label', on ? 'Выключить звук' : 'Включить звук'); };
   btn.onclick = () => { on = !on; store.set('sound', on ? 'on' : 'off'); paint(); if (on) S.tap(); };
@@ -1010,14 +1030,14 @@ function openChan(name, host){
 function createRoom(key, title, pw, max){
   closeRoom();
   const id = Math.random().toString(36).slice(2, 8);
-  R = {key, G:NET[key], id, title, locked:!!pw, max, host:true, hostId:sid, local:false, members:[{id:sid, name:me.name, photo:me.photo}], phase:'lobby', state:null};
+  R = {key, G:NET[key], id, title, locked:!!pw, max, host:true, hostId:sid, local:false, members:[{id:sid, name:me.name, photo:me.photo}], phase:'lobby', state:null, cfg:NET[key].defaultCfg?.() || null};
   R.chan = openChan(chanName(key, id, pw), true);
   hostSend();
 }
 function startLocal(key, members, hotseat){
   closeRoom();
-  R = {key, G:NET[key], id:'local', title:'', locked:false, max:members.length, host:true, hostId:sid, local:true, hotseat, members, phase:'play'};
-  R.state = R.G.init(members.map(m => ({id:m.id, name:m.name})));
+  R = {key, G:NET[key], id:'local', title:'', locked:false, max:members.length, host:true, hostId:sid, local:true, hotseat, members, phase:'play', cfg:NET[key].defaultCfg?.() || null};
+  R.state = R.G.init(members.map(m => ({id:m.id, name:m.name})), R.cfg);
   hostApply();
 }
 function joinRoom(key, info, pw){
@@ -1043,7 +1063,7 @@ function roomClosed(text){ const k = R.key; closeRoom(); showUI(k); lobbyMsg(k, 
 
 /* ---- хост ---- */
 function payload(){
-  return {lobby:{title:R.title, locked:R.locked, max:R.max, hostId:sid, phase:R.phase, members:R.members},
+  return {lobby:{title:R.title, locked:R.locked, max:R.max, hostId:sid, phase:R.phase, members:R.members, cfg:R.cfg},
           state: R.phase === 'play' ? R.state : null, left: R.deadline ? Math.max(0, R.deadline - Date.now()) : 0};
 }
 function hostSend(){
@@ -1084,12 +1104,12 @@ function hostStart(){
   while (R.members.length < R.G.min && R.members.length < R.max) hostAddBot(true);   // не хватает людей: добираем ботами
   if (R.members.length < R.G.min) return;
   R.phase = 'play'; R.lastKey = null;
-  R.state = R.G.init(R.members.map(m => ({id:m.id, name:m.name})));
+  R.state = R.G.init(R.members.map(m => ({id:m.id, name:m.name})), R.cfg);
   hostApply();
 }
 function hostAgain(){
   clearTimeout(R.botT); clearTimeout(R.deadT);
-  if (R.local){ R.state = R.G.init(R.members.map(m => ({id:m.id, name:m.name}))); R.lastKey = null; hostApply(); return; }
+  if (R.local){ R.state = R.G.init(R.members.map(m => ({id:m.id, name:m.name})), R.cfg); R.lastKey = null; hostApply(); return; }
   R.phase = 'lobby'; R.state = null; R.deadline = 0;
   R.members = R.members.filter(m => !m.left);
   hostSend();
@@ -1171,6 +1191,7 @@ function buildLob(key){
   const pwBox = el('div', {class:'pwbox', hidden:true});
   box.replaceChildren(...[
     el('p', {}, G.about),
+    G.setupEl ? G.setupEl() : null,
     el('h2', {}, 'Против ботов'),
     el('div', {class:'row'}, G.botChoices.map(n => el('button', {onclick:() => { Snd.play('tap'); startLocal(key, [{id:sid, name:me.name, photo:me.photo}, ...Array.from({length:n}, (_,i) => ({id:'bot-'+i, name:'Бот ' + BOT_NAMES[i], bot:true}))]); }}, G.botLabel(n)))),
     G.hotseat ? [el('p', {style:'margin-top:16px'}, 'На одном телефоне, передавая его по кругу:'),
@@ -1220,6 +1241,7 @@ function renderRoom(key){
       el('span', {}, m.name + (m.id === sid ? ' (вы)' : '')),
       el('small', {}, m.id === L.hostId ? 'хост' : m.bot ? 'бот' : ''),
       R.host && m.bot ? el('button', {onclick:() => { Snd.play('tap'); hostKick(m.id); }}, 'Убрать') : null))),
+    G.roomEl && L.cfg ? G.roomEl(L.cfg, R.host) : null,
     R.host ? [
       el('div', {class:'row'},
         el('button', {disabled: n >= L.max, onclick:() => { hostAddBot(); }}, '+ Бот'),
@@ -1245,6 +1267,7 @@ function showUI(key){
   lob.hidden = !!inRoom;
   room.hidden = phase !== 'lobby';
   play.hidden = phase !== 'play';
+  if (phase !== 'play') NET[key].onHide?.();
   if (!inRoom){ if (R?.key !== key) renderLobbies(key); return; }
   if (phase === 'lobby') renderRoom(key);
   else { R.G.render(R.view.state); renderFoot(key); tickTimer(); }
@@ -1263,7 +1286,7 @@ setInterval(tickTimer, 250);
 function netGame(key, G){
   NET[key] = G;
   buildLob(key);
-  ENTER[key] = () => { lobbyChannel(); lobbyMsg(key, ''); showUI(key); cleanup = () => { closeRoom(); }; };
+  ENTER[key] = () => { lobbyChannel(); lobbyMsg(key, ''); showUI(key); cleanup = () => { closeRoom(); G.onHide?.(); }; };
 }
 
 /* ===================== UNO ===================== */
@@ -1585,6 +1608,26 @@ function netGame(key, G){
     return box;
   }
   let show = false, shownId = null;
+  let cfg = (() => { try { return {maf:2, doc:1, com:1, ...JSON.parse(store.get('mafcfg') || '{}')}; } catch { return {maf:2, doc:1, com:1}; } })();
+  const saveCfg = c => { cfg = {...c}; store.set('mafcfg', JSON.stringify(cfg)); };
+  function cfgEl(c, editable, onChange){
+    const row = (label, hint, key, min, max) => {
+      const v = c[key] ?? min, shown = v === 0 ? 'нет' : String(v);
+      return el('div', {class:'rrow'},
+        el('div', {}, el('b', {}, label), el('small', {}, hint)),
+        editable ? el('div', {class:'step'},
+          el('button', {'aria-label':`Меньше: ${label}`, disabled: v <= min, onclick:() => { Snd.play('tap'); onChange({...c, [key]: v - 1}); }}, '−'),
+          el('span', {}, shown),
+          el('button', {'aria-label':`Больше: ${label}`, disabled: v >= max, onclick:() => { Snd.play('tap'); onChange({...c, [key]: v + 1}); }}, '+'))
+        : el('span', {class:'rval'}, shown));
+    };
+    return el('div', {class:'roles'},
+      el('h2', {}, 'Роли в игре'),
+      row('Мафия', 'Одна или две', 'maf', 1, 2),
+      row('Доктор', 'Ночью спасает одного игрока', 'doc', 0, 1),
+      row('Комиссар', 'Ночью проверяет одного игрока', 'com', 0, 1),
+      el('p', {}, editable ? 'Остальные игроки — мирные жители. Если игроков мало, лишние роли уберутся сами: мафии всегда меньше половины.' : 'Роли выбирает хост. Остальные игроки — мирные жители.'));
+  }
   let chatTab = 'all', chatGame = null, chatLast = 0, seen = {all:0, maf:0}, lastSend = 0;
   function say(s, from, text, ch){
     text = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 200);
@@ -1633,7 +1676,7 @@ function netGame(key, G){
         (s.known[from] = s.known[from] || {})[target] = isMaf;
       }
       const best = leader(s.kill), victim = best.length ? pick(best) : null;
-      if (victim && victim === s.save) log(s, `Ночь ${s.round}: мафия напала, но доктор спас игрока. Никто не погиб.`);
+      if (victim && victim === s.save){ log(s, `Ночь ${s.round}: мафия напала, но доктор спас игрока. Никто не погиб.`); s.fx.push('saved'); }
       else if (victim){ s.alive[victim] = false; log(s, `Ночь ${s.round}: убит ${s.names[victim]}.`); s.fx.push('kill'); }
       else log(s, `Ночь ${s.round}: никто не погиб.`);
       if (win(s)) return;
@@ -1642,9 +1685,10 @@ function netGame(key, G){
       s.fx.push('day');
     } else {
       const best = leader(s.votes);
+      s.lastVotes = {...s.votes}; s.lastDay = s.round;
       if (best.length === 1 && best[0] !== 'skip'){
         const v = best[0]; s.alive[v] = false;
-        log(s, `Город казнил ${s.names[v]}.`); s.fx.push('kill');
+        log(s, `Город казнил ${s.names[v]}.`); s.fx.push('exec');
       } else log(s, 'Город не договорился. Сегодня никого не казнили.');
       if (win(s)) return;
       s.round++;
@@ -1652,6 +1696,29 @@ function netGame(key, G){
       log(s, `Наступает ночь ${s.round}. Город засыпает.`);
       s.fx.push('night');
     }
+  }
+
+  const golos = n => n % 10 === 1 && n % 100 !== 11 ? 'голос' : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? 'голоса' : 'голосов';
+  function renderVotes(s){
+    const nm = id => s.names[id] ?? '—', box = $('mf-votes');
+    const live = s.phase === 'day' && !s.over;
+    if (!live && !s.lastVotes){
+      box.replaceChildren(el('b', {}, 'Голосование'), el('p', {}, 'Начнётся днём. Здесь будет видно, сколько голосов отдано за каждого.'));
+      return;
+    }
+    const votes = live ? s.votes : s.lastVotes, voted = Object.keys(votes).length;
+    const by = {};
+    for (const [v, t] of Object.entries(votes)) (by[t] = by[t] || []).push(v);
+    const rows = Object.entries(by).sort((a, b) => b[1].length - a[1].length || (a[0] === 'skip') - (b[0] === 'skip'));
+    const topN = rows.length ? rows[0][1].length : 0, single = rows.filter(r => r[1].length === topN).length === 1;
+    box.replaceChildren(
+      el('b', {}, live ? `Голосование · ${voted} из ${aliveIds(s).length}` : `Итоги голосования · день ${s.lastDay}`),
+      ...(rows.length ? rows.map(([t, vs]) => el('div', {class:'vrow' + (single && vs.length === topN && t !== 'skip' ? ' lead' : '')},
+        el('i', {style:`width:${Math.round(vs.length / Math.max(1, voted) * 100)}%`}),
+        el('div', {}, el('span', {}, t === 'skip' ? 'Никого не казнить' : nm(t) + (t === sid ? ' (вы)' : '')),
+          el('small', {}, vs.map(v => v === sid ? 'вы' : nm(v)).join(', '))),
+        el('b', {}, `${vs.length} ${golos(vs.length)}`)))
+      : [el('p', {}, 'Пока никто не проголосовал.')]));
   }
 
   function renderChat(s){
@@ -1688,15 +1755,28 @@ function netGame(key, G){
 
   netGame('mafia', {
     min:4, max:12, defMax:8, points:100, overDelay:900, quietTurn:true, parallelBots:true,
-    about:'Роли: мафия, комиссар, доктор и мирные жители. Ночью мафия выбирает жертву, днём город голосует. Роли убитых не раскрываются до конца игры. Победившая команда получает по 100 очков. В онлайне на ночь 45 секунд, на день 90. Если людей мало, остальных заменят боты.',
+    about:'Роли: мафия, комиссар, доктор и мирные жители, какие из них будут в игре, выбирает хост. Ночью мафия выбирает жертву, днём город голосует. Роли убитых не раскрываются до конца игры. Победившая команда получает по 100 очков. В онлайне на ночь 45 секунд, на день 90. Если людей мало, остальных заменят боты.',
     botChoices:[5,7,9], botLabel: n => `${n+1} игроков`,
-    init(members){
-      const ids = members.map(m => m.id), n = ids.length, sh = shuffle([...ids]);
-      const m = n < 6 ? 1 : n < 9 ? 2 : 3, roles = {};
-      sh.forEach((id, i) => roles[id] = i < m ? 'maf' : i === m ? 'com' : (i === m+1 && n >= 5) ? 'doc' : 'civ');
+    defaultCfg: () => ({...cfg}),
+    setupEl(){
+      const box = el('div', {});
+      const paint = () => box.replaceChildren(cfgEl(cfg, true, c => { saveCfg(c); paint(); }));
+      paint();
+      return box;
+    },
+    roomEl: (c, host) => cfgEl(c, host, nc => { saveCfg(nc); R.cfg = {...nc}; hostSend(); }),
+    init(members, c){
+      const ids = members.map(m => m.id), n = ids.length, sh = shuffle([...ids]), roles = {};
+      c = c || {maf: n < 6 ? 1 : 2, doc:1, com:1};
+      const m = Math.max(1, Math.min(2, (c.maf | 0) || 1, Math.floor((n - 1) / 2)));   // мафии всегда меньше половины
+      let com = Math.min(1, Math.max(0, c.com | 0)), doc = Math.min(1, Math.max(0, c.doc | 0));
+      if (m + com + doc > n - 1) doc = 0;
+      if (m + com + doc > n - 1) com = 0;
+      sh.forEach((id, i) => roles[id] = i < m ? 'maf' : i < m + com ? 'com' : i < m + com + doc ? 'doc' : 'civ');
+      const parts = [`мафия ${m}`, com ? 'комиссар' : null, doc ? 'доктор' : null].filter(Boolean);
       return {id:Math.random(), order:ids, names:Object.fromEntries(members.map(x => [x.id, x.name])), alive:Object.fromEntries(ids.map(id => [id, true])),
               roles, phase:'night', round:1, acted:[], kill:{}, save:null, check:null, sus:{}, votes:{}, priv:{}, known:{}, over:false, winner:null, team:null,
-              log:[`Игра началась: ${n} игроков, мафии ${m}.`, 'Наступает ночь 1. Город засыпает.'], fx:['night']};
+              log:[`Игра началась: ${n} игроков. Роли: ${parts.join(', ')}, остальные мирные.`, 'Наступает ночь 1. Город засыпает.'], fx:['role', 'night']};
     },
     pending: s => s.over ? [] : needed(s).filter(id => !s.acted.includes(id)),
     turnKey: s => s.phase + s.round,
@@ -1826,6 +1906,7 @@ function netGame(key, G){
       $('mf-acts').replaceChildren(...(kind === 'vote' && meAlive ? [el('button', {class: choice === 'skip' ? 'pick' : null, onclick:() => { Snd.play('vote'); sendAct({t:'vote', target:'skip'}); }},
         'Никого не казнить' + (votesFor.skip ? ` · ${votesFor.skip}` : ''))] : []));
       $('mf-log').replaceChildren(...[...s.log].reverse().map(t => el('li', {}, t)));
+      renderVotes(s);
       renderChat(s);
     },
   });
